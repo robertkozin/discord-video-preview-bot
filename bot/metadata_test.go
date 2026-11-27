@@ -34,3 +34,23 @@ func TestMetadataText(t *testing.T) {
 		t.Errorf("long description not truncated: %d runes", n)
 	}
 }
+
+func TestWithMediaLinks(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		urls    []string
+		want    string
+	}{
+		{"none", "**A** hi", nil, "**A** hi"},
+		{"one", "**A** hi", []string{"https://p/a.mp4"}, "**A** hi [🔗](<https://p/a.mp4>)"},
+		{"several", "**A**", []string{"https://p/a.mp4", "https://p/a-1.jpg"}, "**A** 🔗 [1](<https://p/a.mp4>) [2](<https://p/a-1.jpg>)"},
+		{"placeholder", ".", []string{"https://p/a.mp4"}, "[🔗](<https://p/a.mp4>)"},
+		{"empty", "", []string{"https://p/a.mp4"}, "[🔗](<https://p/a.mp4>)"},
+	}
+	for _, tt := range tests {
+		if got := withMediaLinks(tt.content, tt.urls); got != tt.want {
+			t.Errorf("%s: withMediaLinks = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}

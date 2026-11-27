@@ -185,7 +185,7 @@ func (b *Discord) buildReply(content string, hostedURLs []string) *discordgo.Mes
 	messageSend := &discordgo.MessageSend{
 		Components: []discordgo.MessageComponent{
 			discordgo.TextDisplay{
-				Content: content,
+				Content: withMediaLinks(content, hostedURLs),
 			},
 			discordgo.MediaGallery{
 				Items: galleryItems,
@@ -199,6 +199,30 @@ func (b *Discord) buildReply(content string, hostedURLs []string) *discordgo.Mes
 	}
 
 	return messageSend
+}
+
+// withMediaLinks appends direct links to the hosted files to the reply's text,
+// since media in a gallery is hard to open outside Discord: " 🔗" for one file,
+// " 🔗 1 2 3" (each number a link) for several. A "." placeholder (no text) is
+// replaced by the links.
+func withMediaLinks(content string, hostedURLs []string) string {
+	var links string
+	switch len(hostedURLs) {
+	case 0:
+		return content
+	case 1:
+		links = "[🔗](<" + hostedURLs[0] + ">)"
+	default:
+		parts := make([]string, len(hostedURLs))
+		for i, u := range hostedURLs {
+			parts[i] = fmt.Sprintf("[%d](<%s>)", i+1, u)
+		}
+		links = "🔗 " + strings.Join(parts, " ")
+	}
+	if content == "" || content == "." {
+		return links
+	}
+	return content + " " + links
 }
 
 func (b *Discord) messageUpdate(s *discordgo.Session, m *discordgo.MessageUpdate) {
