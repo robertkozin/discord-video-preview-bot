@@ -240,8 +240,10 @@ func JSONRequest[V any, E error](ctx context.Context, method, url string, body a
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// not http.status_code: Jaeger reads a span without a status as an
+		// error when that attribute is ≥400, undoing endQuietly
 		span.SetAttributes(
-			attribute.Int("http.status_code", resp.StatusCode),
+			attribute.Int("status_code", resp.StatusCode),
 			attribute.String("http.response.body", truncate(string(respBody), 512)),
 		)
 		var errorJSON E
