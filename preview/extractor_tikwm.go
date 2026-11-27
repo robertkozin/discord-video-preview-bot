@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/robertkozin/discord-video-preview-bot/tr"
 	"go.opentelemetry.io/otel/attribute"
 )
 
@@ -141,7 +140,7 @@ func (ex *TikWMExtractor) ExtractMedia(ctx context.Context, mediaURL string) (_ 
 
 func (ex *TikWMExtractor) Metadata(ctx context.Context, mediaURL string) (_ *Metadata, err error) {
 	ctx, span := tracer.Start(ctx, "tikwm_metadata")
-	defer tr.End(span, &err)
+	defer EndMetadata(span, &err)
 
 	post, err := ex.fetch(ctx, mediaURL)
 	if err != nil {

@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/robertkozin/discord-video-preview-bot/tr"
 	"github.com/tidwall/match"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -73,13 +72,17 @@ func httpDoWith(client *http.Client, req *http.Request) (*http.Response, error) 
 	if req.Header.Get("User-Agent") == "" {
 		req.Header.Set("User-Agent", userAgent)
 	}
+	// A failed request is recorded (exception, http.failed) without an error
+	// status: the caller decides whether it fails the whole reupload, often a
+	// later extractor still succeeds, and the extract/reupload/root spans
+	// report the failures that matter.
 	resp, err := client.Do(req)
 	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
 		span.RecordError(err)
+		span.SetAttributes(attribute.Bool("http.failed", true), attribute.String("error.kind", errorKind(err)))
 	} else {
 		if resp.StatusCode >= 500 {
-			span.SetStatus(codes.Error, resp.Status)
+			span.SetAttributes(attribute.Bool("http.failed", true))
 		} else {
 			span.SetStatus(codes.Ok, resp.Status)
 		}
@@ -200,7 +203,7 @@ func validateSimpleFilename(filename string) error {
 
 func JSONRequest[V any, E error](ctx context.Context, method, url string, body any, headers ...string) (resp *http.Response, value *V, err error) {
 	ctx, span := tracer.Start(ctx, "json_request")
-	defer tr.End(span, &err)
+	defer endQuietly(span, &err, "request.failed")
 
 	var reqBody io.Reader
 	if body != nil {

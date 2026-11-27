@@ -83,6 +83,13 @@ func EndExtractor(span trace.Span, err *error) {
 	endQuietly(span, err, "extractor.failed")
 }
 
+// EndMetadata closes a MetadataProvider's span. Metadata never fails a
+// reupload, so a failure is recorded (metadata.failed, error.kind) without an
+// error status, like EndExtractor.
+func EndMetadata(span trace.Span, err *error) {
+	endQuietly(span, err, "metadata.failed")
+}
+
 // endQuietly closes span, recording a failure (exception event, failedAttr,
 // error.kind) without an error status: the caller decides whether the failure
 // ends the request.

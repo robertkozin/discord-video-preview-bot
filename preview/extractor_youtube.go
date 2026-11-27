@@ -16,7 +16,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/robertkozin/discord-video-preview-bot/tr"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -385,7 +384,7 @@ func (ex *YouTubeExtractor) ExtractMedia(ctx context.Context, mediaURL string) (
 
 func (ex *YouTubeExtractor) Metadata(ctx context.Context, mediaURL string) (_ *Metadata, err error) {
 	ctx, span := tracer.Start(ctx, "youtube_metadata")
-	defer tr.End(span, &err)
+	defer EndMetadata(span, &err)
 
 	id, ok := youtubeShortID(mediaURL)
 	if !ok {

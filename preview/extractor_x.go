@@ -16,7 +16,6 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/robertkozin/discord-video-preview-bot/tr"
 	"go.opentelemetry.io/otel/attribute"
 )
 
@@ -278,7 +277,7 @@ func (ex *XExtractor) ExtractMedia(ctx context.Context, mediaURL string) (_ Medi
 
 func (ex *XExtractor) Metadata(ctx context.Context, mediaURL string) (_ *Metadata, err error) {
 	ctx, span := tracer.Start(ctx, "x_metadata")
-	defer tr.End(span, &err)
+	defer EndMetadata(span, &err)
 
 	tweet, err := ex.fetch(ctx, mediaURL)
 	if err != nil {

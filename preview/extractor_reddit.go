@@ -1,6 +1,7 @@
 package preview
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"encoding/xml"
@@ -14,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/robertkozin/discord-video-preview-bot/tr"
 	"go.opentelemetry.io/otel/attribute"
 )
 
@@ -175,6 +175,13 @@ type redditPost struct {
 	SecureMedia *redditMedia `json:"secure_media"`
 	Media       *redditMedia `json:"media"`
 
+	// only for explaining a post without a video
+	IsVideo      bool   `json:"is_video"`
+	Over18       bool   `json:"over_18"`
+	RemovedByCat string `json:"removed_by_category"`
+	PostHint     string `json:"post_hint"`
+	Domain       string `json:"domain"`
+
 	CrosspostParents []redditPost `json:"crosspost_parent_list"`
 }
 
@@ -191,6 +198,27 @@ func (p *redditPost) video() *redditVideo {
 		}
 	}
 	return nil
+}
+
+// describe summarizes why a post has no hosted video, for the error message.
+func (p *redditPost) describe() string {
+	parts := []string{"domain " + cmp.Or(p.Domain, "?")}
+	if p.PostHint != "" {
+		parts = append(parts, "hint "+p.PostHint)
+	}
+	if p.IsVideo {
+		parts = append(parts, "is_video without reddit_video")
+	}
+	if p.RemovedByCat != "" {
+		parts = append(parts, "removed by "+p.RemovedByCat)
+	}
+	if p.Over18 {
+		parts = append(parts, "nsfw")
+	}
+	if n := len(p.CrosspostParents); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d crosspost parents", n))
+	}
+	return strings.Join(parts, ", ")
 }
 
 func (p *redditPost) metadata() *Metadata {
@@ -280,7 +308,16 @@ func (ex *RedditExtractor) ExtractMedia(ctx context.Context, mediaURL string) (_
 	}
 	video := post.video()
 	if video == nil {
-		err = fmt.Errorf("reddit: post has no hosted video")
+		// the canary only lists is_video posts, so say what changed since
+		span.SetAttributes(
+			attribute.Bool("reddit.is_video", post.IsVideo),
+			attribute.Bool("reddit.over_18", post.Over18),
+			attribute.String("reddit.removed_by_category", post.RemovedByCat),
+			attribute.String("reddit.post_hint", post.PostHint),
+			attribute.String("reddit.domain", post.Domain),
+			attribute.Int("reddit.crosspost_parents", len(post.CrosspostParents)),
+		)
+		err = fmt.Errorf("reddit: post has no hosted video (%s)", post.describe())
 		return Media{}, err
 	}
 	span.SetAttributes(attribute.Bool("reddit.has_audio", video.HasAudio))
@@ -301,7 +338,7 @@ func (ex *RedditExtractor) ExtractMedia(ctx context.Context, mediaURL string) (_
 
 func (ex *RedditExtractor) Metadata(ctx context.Context, mediaURL string) (_ *Metadata, err error) {
 	ctx, span := tracer.Start(ctx, "reddit_metadata")
-	defer tr.End(span, &err)
+	defer EndMetadata(span, &err)
 
 	post, err := ex.fetch(ctx, mediaURL)
 	if err != nil {

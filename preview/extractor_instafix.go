@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/robertkozin/discord-video-preview-bot/tr"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	"golang.org/x/net/html"
@@ -178,7 +177,7 @@ func (ex *InstaFixExtractor) ExtractMedia(ctx context.Context, mediaURL string) 
 
 func (ex *InstaFixExtractor) Metadata(ctx context.Context, mediaURL string) (_ *Metadata, err error) {
 	ctx, span := tracer.Start(ctx, "instafix_metadata")
-	defer tr.End(span, &err)
+	defer EndMetadata(span, &err)
 	span.SetAttributes(attribute.String("instafix.host", ex.Host))
 
 	kind, id, err := instagramPost(mediaURL)

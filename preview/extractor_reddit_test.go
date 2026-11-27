@@ -262,3 +262,14 @@ func TestRedditDeletedAuthorIsDropped(t *testing.T) {
 		t.Errorf("handle = %q", m.AuthorHandle)
 	}
 }
+
+func TestRedditPostDescribe(t *testing.T) {
+	p := redditPost{Domain: "v.redd.it", IsVideo: true, RemovedByCat: "moderator", CrosspostParents: make([]redditPost, 1)}
+	want := "domain v.redd.it, is_video without reddit_video, removed by moderator, 1 crosspost parents"
+	if got := p.describe(); got != want {
+		t.Errorf("describe = %q, want %q", got, want)
+	}
+	if got := (&redditPost{PostHint: "image"}).describe(); got != "domain ?, hint image" {
+		t.Errorf("describe = %q", got)
+	}
+}

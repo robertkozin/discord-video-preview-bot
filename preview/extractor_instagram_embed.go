@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/robertkozin/discord-video-preview-bot/tr"
 	"go.opentelemetry.io/otel/attribute"
 )
 
@@ -198,7 +197,7 @@ func (ex *InstagramEmbedExtractor) ExtractMedia(ctx context.Context, mediaURL st
 
 func (ex *InstagramEmbedExtractor) Metadata(ctx context.Context, mediaURL string) (_ *Metadata, err error) {
 	ctx, span := tracer.Start(ctx, "instagram_embed_metadata")
-	defer tr.End(span, &err)
+	defer EndMetadata(span, &err)
 
 	post, err := ex.fetch(ctx, mediaURL)
 	if err != nil {

@@ -19,7 +19,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/robertkozin/discord-video-preview-bot/tr"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -463,7 +462,7 @@ func (ex *TikTokExtractor) ExtractMedia(ctx context.Context, mediaURL string) (_
 
 func (ex *TikTokExtractor) Metadata(ctx context.Context, mediaURL string) (_ *Metadata, err error) {
 	ctx, span := tracer.Start(ctx, "tiktok_metadata")
-	defer tr.End(span, &err)
+	defer EndMetadata(span, &err)
 
 	id, ok := tikTokPostID(mediaURL)
 	if !ok {
