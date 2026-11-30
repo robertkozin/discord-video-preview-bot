@@ -27,6 +27,8 @@ func TestTikTokShortLinkClassification(t *testing.T) {
 		"https://www.tiktok.com/ug/incentive/share/push_coin?aid=473824": true,
 		"https://www.tiktok.com/@user/video/123":                         false,
 		"https://www.tiktok.com/@user/photo/123":                         false,
+		"https://www.tiktok.com/@bosslifeb/live":                         true,
+		"https://www.tiktok.com/@bosslifeb?_t=x":                         true,
 		"https://www.tiktok.com/":                                        false,
 		"https://example.com/view/product/1":                             false,
 	}

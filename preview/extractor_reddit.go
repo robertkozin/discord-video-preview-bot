@@ -176,11 +176,14 @@ type redditPost struct {
 	Media       *redditMedia `json:"media"`
 
 	// only for explaining a post without a video
-	IsVideo      bool   `json:"is_video"`
-	Over18       bool   `json:"over_18"`
-	RemovedByCat string `json:"removed_by_category"`
-	PostHint     string `json:"post_hint"`
-	Domain       string `json:"domain"`
+	IsVideo bool `json:"is_video"`
+	IsSelf  bool `json:"is_self"`
+	// images or videos inlined in a text post; only checked for presence
+	MediaMetadata json.RawMessage `json:"media_metadata"`
+	Over18        bool            `json:"over_18"`
+	RemovedByCat  string          `json:"removed_by_category"`
+	PostHint      string          `json:"post_hint"`
+	Domain        string          `json:"domain"`
 
 	CrosspostParents []redditPost `json:"crosspost_parent_list"`
 }
@@ -200,11 +203,22 @@ func (p *redditPost) video() *redditVideo {
 	return nil
 }
 
+// gone reports whether a post without a hosted video has nothing any other
+// extractor could get either: it was removed or deleted, or it is a text post
+// without inline media.
+func (p *redditPost) gone() bool {
+	inlineMedia := len(p.MediaMetadata) > 0 && string(p.MediaMetadata) != "null"
+	return p.RemovedByCat != "" || (p.IsSelf && !inlineMedia)
+}
+
 // describe summarizes why a post has no hosted video, for the error message.
 func (p *redditPost) describe() string {
 	parts := []string{"domain " + cmp.Or(p.Domain, "?")}
 	if p.PostHint != "" {
 		parts = append(parts, "hint "+p.PostHint)
+	}
+	if p.IsSelf {
+		parts = append(parts, "text post")
 	}
 	if p.IsVideo {
 		parts = append(parts, "is_video without reddit_video")
@@ -318,6 +332,11 @@ func (ex *RedditExtractor) ExtractMedia(ctx context.Context, mediaURL string) (_
 			attribute.Int("reddit.crosspost_parents", len(post.CrosspostParents)),
 		)
 		err = fmt.Errorf("reddit: post has no hosted video (%s)", post.describe())
+		if post.gone() {
+			// nothing left for any extractor: a removed post's video is gone
+			// (crossposts were already followed), and a text post has none
+			err = fmt.Errorf("%w: %w", err, ErrNoVideo)
+		}
 		return Media{}, err
 	}
 	span.SetAttributes(attribute.Bool("reddit.has_audio", video.HasAudio))

@@ -3,6 +3,7 @@ package preview
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -271,5 +272,26 @@ func TestRedditPostDescribe(t *testing.T) {
 	}
 	if got := (&redditPost{PostHint: "image"}).describe(); got != "domain ?, hint image" {
 		t.Errorf("describe = %q", got)
+	}
+}
+
+// Removed posts and text posts have nothing for any extractor.
+func TestRedditGonePostsAreNoVideo(t *testing.T) {
+	for name, tc := range map[string]struct {
+		post    map[string]any
+		noVideo bool
+	}{
+		"removed":                {map[string]any{"title": "t", "is_video": true, "removed_by_category": "moderator"}, true},
+		"text post":              {map[string]any{"title": "t", "is_self": true, "domain": "self.antiai"}, true},
+		"text post inline media": {map[string]any{"title": "t", "is_self": true, "media_metadata": map[string]any{"x": map[string]any{"e": "Image"}}}, false},
+		"link post":              {map[string]any{"title": "t", "domain": "example.com"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ex, _, _ := newRedditTest(t, tc.post, "")
+			_, err := ex.Extract(context.Background(), redditTestURL)
+			if err == nil || errors.Is(err, ErrNoVideo) != tc.noVideo {
+				t.Errorf("err = %v, want ErrNoVideo %v", err, tc.noVideo)
+			}
+		})
 	}
 }

@@ -35,8 +35,8 @@ func isTikTokShortLink(u *url.URL) bool {
 }
 
 // tikTokNonVideo reports whether a TikTok url is a page that is never a video:
-// a TikTok Shop product or a referral/rewards campaign, which share links
-// often point at.
+// a TikTok Shop product, a referral/rewards campaign, a live stream or a
+// profile, which share links often point at.
 func tikTokNonVideo(u *url.URL) bool {
 	host := strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
 	if host != "tiktok.com" && !strings.HasSuffix(host, ".tiktok.com") {
@@ -49,6 +49,10 @@ func tikTokNonVideo(u *url.URL) bool {
 	switch segs[0] {
 	case "view", "ug", "shop", "product", "coupon":
 		return true
+	}
+	if strings.HasPrefix(segs[0], "@") {
+		// /@user is a profile and /@user/live a stream; posts are /@user/video|photo/<id>
+		return len(segs) == 1 || segs[1] == "live"
 	}
 	return false
 }

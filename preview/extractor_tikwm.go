@@ -36,6 +36,7 @@ func (ex *TikWMExtractor) IsSupported(mediaURL string) bool {
 	return simpleURLMatch(mediaURL, []string{
 		"tiktok.com/t/*",
 		"tiktok.com/@*/video/*",
+		"tiktok.com/@*/photo/*", // a fallback for region locks: tikwm returns the slideshow's images
 		"*.tiktok.com/*",
 	})
 }

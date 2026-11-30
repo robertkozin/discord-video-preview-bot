@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/robertkozin/discord-video-preview-bot/preview"
@@ -95,7 +96,12 @@ func (b *Discord) replyToMessage(ctx context.Context, s *discordgo.Session, m *d
 	))
 	defer span.End()
 
-	embedCh := b.waitForEmbed(ctx, m)
+	// stop waiting for Discord's embed once the reply is done, so the
+	// wait_for_embed span doesn't outlast it (it isn't read when the
+	// extractors had metadata)
+	embedCtx, stopEmbed := context.WithCancel(ctx)
+	defer stopEmbed()
+	embedCh := b.waitForEmbed(embedCtx, m)
 
 	res, err := b.Reuploader.Reupload(ctx, url)
 	if errors.Is(err, preview.ErrNoVideo) {
@@ -131,11 +137,25 @@ func (b *Discord) replyToMessage(ctx context.Context, s *discordgo.Session, m *d
 		reply.Reference = m.Reference()
 	}
 
-	_, err = s.ChannelMessageSendComplex(m.ChannelID, reply)
-	if err != nil {
+	if err := b.send(ctx, s, m.ChannelID, reply); err != nil {
 		span.RecordError(err)
 		span.SetStatus(1, err.Error())
 	}
+}
+
+// send posts the reply in its own span, to see how much of a reply's time is
+// Discord's API (e.g. 2.8s after the reupload on one reply).
+func (b *Discord) send(ctx context.Context, s *discordgo.Session, channelID string, reply *discordgo.MessageSend) (err error) {
+	_, span := tracer.Start(ctx, "discord_send")
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(1, err.Error())
+		}
+		span.End()
+	}()
+	_, err = s.ChannelMessageSendComplex(channelID, reply)
+	return err
 }
 
 func (b *Discord) waitForEmbed(ctx context.Context, mc *discordgo.MessageCreate) <-chan *discordgo.MessageEmbed {
@@ -150,6 +170,8 @@ func (b *Discord) waitForEmbed(ctx context.Context, mc *discordgo.MessageCreate)
 	go func() {
 		ctx, span := tracer.Start(ctx, "wait_for_embed")
 		defer span.End()
+		var received atomic.Bool // set from the handler's goroutine
+		defer func() { span.SetAttributes(attribute.Bool("embed.received", received.Load())) }()
 
 		defer close(ret)
 		ctx, cancel := context.WithTimeout(ctx, time.Second*3)
@@ -162,6 +184,7 @@ func (b *Discord) waitForEmbed(ctx context.Context, mc *discordgo.MessageCreate)
 			case <-ctx.Done():
 				return
 			case ret <- mu.Embeds[0]:
+				received.Store(true)
 				cancel()
 			}
 		})
