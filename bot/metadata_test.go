@@ -1,9 +1,11 @@
 package bot
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/bwmarrin/discordgo"
 	"github.com/robertkozin/discord-video-preview-bot/preview"
 )
 
@@ -35,22 +37,40 @@ func TestMetadataText(t *testing.T) {
 	}
 }
 
-func TestWithMediaLinks(t *testing.T) {
-	tests := []struct {
-		name    string
-		content string
-		urls    []string
-		want    string
-	}{
-		{"none", "**A** hi", nil, "**A** hi"},
-		{"one", "**A** hi", []string{"https://p/a.mp4"}, "**A** hi [🔗](https://p/a.mp4)"},
-		{"several", "**A**", []string{"https://p/a.mp4", "https://p/a-1.jpg"}, "**A** 🔗 [1](https://p/a.mp4) [2](https://p/a-1.jpg)"},
-		{"placeholder", ".", []string{"https://p/a.mp4"}, "[🔗](https://p/a.mp4)"},
-		{"empty", "", []string{"https://p/a.mp4"}, "[🔗](https://p/a.mp4)"},
+func TestReplyComponents(t *testing.T) {
+	gallery := discordgo.MediaGallery{}
+
+	one := replyComponents("**A** hi", []string{"https://p/a.mp4"}, gallery)
+	if len(one) != 2 {
+		t.Fatalf("one file: %d components, want section + gallery", len(one))
 	}
-	for _, tt := range tests {
-		if got := withMediaLinks(tt.content, tt.urls); got != tt.want {
-			t.Errorf("%s: withMediaLinks = %q, want %q", tt.name, got, tt.want)
-		}
+	sec, ok := one[0].(discordgo.Section)
+	if !ok {
+		t.Fatalf("one file: first component is %T, want Section", one[0])
+	}
+	if btn := sec.Accessory.(discordgo.Button); btn.URL != "https://p/a.mp4" || btn.Style != discordgo.LinkButton {
+		t.Errorf("one file: accessory = %+v", btn)
+	}
+	if txt := sec.Components[0].(discordgo.TextDisplay); txt.Content != "**A** hi" {
+		t.Errorf("one file: text = %q", txt.Content)
+	}
+
+	var urls []string
+	for i := range 7 {
+		urls = append(urls, fmt.Sprintf("https://p/a-%d.jpg", i))
+	}
+	many := replyComponents("", urls, gallery)
+	if len(many) != 4 {
+		t.Fatalf("7 files: %d components, want text + gallery + 2 rows", len(many))
+	}
+	if txt := many[0].(discordgo.TextDisplay); txt.Content != "." {
+		t.Errorf("empty text = %q, want placeholder", txt.Content)
+	}
+	row1, row2 := many[2].(discordgo.ActionsRow), many[3].(discordgo.ActionsRow)
+	if len(row1.Components) != 5 || len(row2.Components) != 2 {
+		t.Errorf("rows have %d and %d buttons, want 5 and 2", len(row1.Components), len(row2.Components))
+	}
+	if last := row2.Components[1].(discordgo.Button); last.Label != "7" || last.URL != urls[6] {
+		t.Errorf("last button = %+v", last)
 	}
 }

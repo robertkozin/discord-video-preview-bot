@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -183,15 +184,8 @@ func (b *Discord) buildReply(content string, hostedURLs []string) *discordgo.Mes
 	}
 
 	messageSend := &discordgo.MessageSend{
-		Components: []discordgo.MessageComponent{
-			discordgo.TextDisplay{
-				Content: withMediaLinks(content, hostedURLs),
-			},
-			discordgo.MediaGallery{
-				Items: galleryItems,
-			},
-		},
-		Flags: discordgo.MessageFlagsIsComponentsV2,
+		Components: replyComponents(content, hostedURLs, discordgo.MediaGallery{Items: galleryItems}),
+		Flags:      discordgo.MessageFlagsIsComponentsV2,
 		AllowedMentions: &discordgo.MessageAllowedMentions{
 			Parse:       []discordgo.AllowedMentionType{},
 			RepliedUser: true,
@@ -201,29 +195,48 @@ func (b *Discord) buildReply(content string, hostedURLs []string) *discordgo.Mes
 	return messageSend
 }
 
-// withMediaLinks appends direct links to the hosted files to the reply's text,
-// since media in a gallery is hard to open outside Discord: " 🔗" for one file,
-// " 🔗 1 2 3" (each number a link) for several. A "." placeholder (no text) is
-// replaced by the links. No <url> brackets: a components v2 text display
-// doesn't parse [text](<url>) as a link (and makes no link embeds anyway).
-func withMediaLinks(content string, hostedURLs []string) string {
-	var links string
-	switch len(hostedURLs) {
-	case 0:
-		return content
-	case 1:
-		links = "[🔗](" + hostedURLs[0] + ")"
-	default:
-		parts := make([]string, len(hostedURLs))
-		for i, u := range hostedURLs {
-			parts[i] = fmt.Sprintf("[%d](%s)", i+1, u)
+// linkButtonsPerRow is how many buttons Discord allows in one action row.
+const linkButtonsPerRow = 5
+
+// replyComponents lays out the reply with link buttons to the hosted files,
+// since media in a gallery is hard to open outside Discord. Text displays
+// don't render masked links ([text](url)) from bots, so these are buttons: one
+// file gets a "🔗 Open" button beside the text (a section accessory), a
+// gallery gets rows of buttons numbered 1..n under it.
+func replyComponents(content string, hostedURLs []string, gallery discordgo.MediaGallery) []discordgo.MessageComponent {
+	if content == "" {
+		content = "."
+	}
+	text := discordgo.TextDisplay{Content: content}
+
+	if len(hostedURLs) == 1 {
+		return []discordgo.MessageComponent{
+			discordgo.Section{
+				Components: []discordgo.MessageComponent{text},
+				Accessory:  linkButton("Open", hostedURLs[0], true),
+			},
+			gallery,
 		}
-		links = "🔗 " + strings.Join(parts, " ")
 	}
-	if content == "" || content == "." {
-		return links
+
+	components := []discordgo.MessageComponent{text, gallery}
+	var row []discordgo.MessageComponent
+	for i, u := range hostedURLs {
+		row = append(row, linkButton(strconv.Itoa(i+1), u, i == 0))
+		if len(row) == linkButtonsPerRow || i == len(hostedURLs)-1 {
+			components = append(components, discordgo.ActionsRow{Components: row})
+			row = nil
+		}
 	}
-	return content + " " + links
+	return components
+}
+
+func linkButton(label, url string, icon bool) discordgo.Button {
+	b := discordgo.Button{Label: label, Style: discordgo.LinkButton, URL: url}
+	if icon {
+		b.Emoji = &discordgo.ComponentEmoji{Name: "🔗"}
+	}
+	return b
 }
 
 func (b *Discord) messageUpdate(s *discordgo.Session, m *discordgo.MessageUpdate) {
