@@ -63,7 +63,7 @@ func (ex *TikTokExtractor) IsSupported(mediaURL string) bool {
 // tikTokPostID returns the post id of a TikTok post url:
 // /@user/video/<id>, /@user/photo/<id>, /embed/v2/<id>, /share/video/<id>, or
 // m.tiktok.com/v/<id>.html. Share links (vm.tiktok.com/…) are resolved to one
-// of these before the extractors run, see resolveTikTokShortLink.
+// of these before the extractors run, see resolveShortLink.
 func tikTokPostID(mediaURL string) (string, bool) {
 	u, err := url.Parse(mediaURL)
 	if err != nil {

@@ -64,6 +64,9 @@ type Manifest struct {
 }
 
 func (reup *Reuploader) IsSupported(mediaURL string) bool {
+	if IsShortLink(mediaURL) {
+		return true // Reupload resolves it to a post url first
+	}
 	for _, extractor := range reup.Extractors {
 		if extractor.IsSupported(mediaURL) {
 			return true
@@ -94,7 +97,7 @@ func (reup *Reuploader) Reupload(ctx context.Context, mediaURL string) (res Resu
 	// resolving them first also gives every extractor (and the cache) the
 	// post's real url
 	setAttrs(attribute.String("preview.site", siteOf(mediaURL))) // set again below from the resolved url
-	resolvedURL, err := resolveTikTokShortLink(ctx, mediaURL)
+	resolvedURL, err := resolveShortLink(ctx, mediaURL)
 	if err != nil {
 		return Result{}, err
 	}

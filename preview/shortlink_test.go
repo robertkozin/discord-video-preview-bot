@@ -22,6 +22,24 @@ func TestTikTokShortLinkClassification(t *testing.T) {
 		}
 	}
 
+	igShare := map[string]bool{
+		"https://www.instagram.com/share/BAT9Alj7tF":       true,
+		"https://instagram.com/share/reel/BAT9Alj7tF/":     true,
+		"https://www.instagram.com/share/p/BAT9Alj7tF/?x=": true,
+		"https://www.instagram.com/share/":                 false,
+		"https://www.instagram.com/reel/Dga8PvrIYAj/":      false,
+		"https://www.tiktok.com/share/BAT9Alj7tF":          false,
+	}
+	for raw, want := range igShare {
+		u, _ := url.Parse(raw)
+		if got := isInstagramShareLink(u); got != want {
+			t.Errorf("isInstagramShareLink(%s) = %v, want %v", raw, got, want)
+		}
+		if got := IsShortLink(raw); got != want {
+			t.Errorf("IsShortLink(%s) = %v, want %v", raw, got, want)
+		}
+	}
+
 	nonVideo := map[string]bool{
 		"https://www.tiktok.com/view/product/1732837595416859453?_d=x":   true,
 		"https://www.tiktok.com/ug/incentive/share/push_coin?aid=473824": true,

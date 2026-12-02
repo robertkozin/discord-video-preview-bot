@@ -34,6 +34,32 @@ func isTikTokShortLink(u *url.URL) bool {
 	return false
 }
 
+// isInstagramShareLink reports whether u is an Instagram share link
+// (instagram.com/share/<code>, also /share/reel/<code> and /share/p/<code>),
+// which only redirects to the post.
+func isInstagramShareLink(u *url.URL) bool {
+	host := strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
+	segs := pathSegments(u.Path)
+	return host == "instagram.com" && len(segs) >= 2 && segs[0] == "share"
+}
+
+// isShortLink reports whether u is a share link resolveShortLink follows.
+func isShortLink(u *url.URL) bool {
+	return isTikTokShortLink(u) || isInstagramShareLink(u)
+}
+
+// IsShortLink reports whether rawURL is a share link that Reupload resolves to
+// a post url before choosing an extractor, so no extractor has to match it.
+func IsShortLink(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	return err == nil && isShortLink(u)
+}
+
+// instagramShareUserAgent gets a 302 to the post for an Instagram share link;
+// a browser User-Agent gets a 200 page instead, and Discordbot a redirect to
+// the same link with a trailing slash.
+const instagramShareUserAgent = "curl/8.5.0"
+
 // tikTokNonVideo reports whether a TikTok url is a page that is never a video:
 // a TikTok Shop product, a referral/rewards campaign, a live stream or a
 // profile, which share links often point at.
@@ -57,14 +83,15 @@ func tikTokNonVideo(u *url.URL) bool {
 	return false
 }
 
-// resolveTikTokShortLink follows a TikTok share link's redirects to the page it
-// stands for, so the extractors get a /@user/video/<id> url (tikwm and cobalt
-// can't resolve some short links themselves). A link to a shop or referral page
-// is ErrNoVideo. Any other url, or a short link that can't be resolved, is
-// returned unchanged for the extractors to try.
-func resolveTikTokShortLink(ctx context.Context, rawURL string) (string, error) {
+// resolveShortLink follows a TikTok or Instagram share link's redirects to the
+// page it stands for, so the extractors get a /@user/video/<id> or /reel/<code>
+// url (tikwm and cobalt can't resolve some TikTok short links themselves, and
+// no Instagram extractor matches /share/ links). A TikTok link to a shop or
+// referral page is ErrNoVideo. Any other url, or a short link that can't be
+// resolved, is returned unchanged for the extractors to try.
+func resolveShortLink(ctx context.Context, rawURL string) (string, error) {
 	u, err := url.Parse(rawURL)
-	if err != nil || !isTikTokShortLink(u) {
+	if err != nil || !isShortLink(u) {
 		return rawURL, nil
 	}
 
@@ -72,9 +99,14 @@ func resolveTikTokShortLink(ctx context.Context, rawURL string) (string, error) 
 	defer EndSpan(span, &err)
 	span.SetAttributes(attribute.String("short_link", rawURL))
 
+	userAgent := ""
+	if isInstagramShareLink(u) {
+		userAgent = instagramShareUserAgent
+	}
+
 	current := u
-	for hop := 0; hop < 3 && isTikTokShortLink(current); hop++ {
-		next, ok := redirectTarget(ctx, current)
+	for hop := 0; hop < 3 && isShortLink(current); hop++ {
+		next, ok := redirectTarget(ctx, current, userAgent)
 		if !ok {
 			span.SetAttributes(attribute.Bool("short_link.resolved", false))
 			return rawURL, nil
@@ -87,17 +119,21 @@ func resolveTikTokShortLink(ctx context.Context, rawURL string) (string, error) 
 		err = fmt.Errorf("tiktok short link points to a non-video page (%s): %w", current.Path, ErrNoVideo)
 		return "", err
 	}
-	if isTikTokShortLink(current) {
+	if isShortLink(current) {
 		return rawURL, nil // still a short link after a few hops
 	}
 	return current.String(), nil
 }
 
-// redirectTarget asks for u and returns where it redirects to.
-func redirectTarget(ctx context.Context, u *url.URL) (*url.URL, bool) {
+// redirectTarget asks for u and returns where it redirects to. An empty
+// userAgent uses the shared browser one.
+func redirectTarget(ctx context.Context, u *url.URL, userAgent string) (*url.URL, bool) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, false
+	}
+	if userAgent != "" {
+		req.Header.Set("User-Agent", userAgent)
 	}
 	resp, err := httpDoWith(shortLinkClient, req)
 	if err != nil {
