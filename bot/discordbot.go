@@ -2,10 +2,11 @@ package bot
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -207,8 +208,11 @@ func (b *Discord) buildReply(content string, hostedURLs []string) *discordgo.Mes
 	}
 
 	messageSend := &discordgo.MessageSend{
-		Components: replyComponents(content, hostedURLs, discordgo.MediaGallery{Items: galleryItems}),
-		Flags:      discordgo.MessageFlagsIsComponentsV2,
+		Components: []discordgo.MessageComponent{
+			discordgo.TextDisplay{Content: withMediaLinks(content, hostedURLs)},
+			discordgo.MediaGallery{Items: galleryItems},
+		},
+		Flags: discordgo.MessageFlagsIsComponentsV2,
 		AllowedMentions: &discordgo.MessageAllowedMentions{
 			Parse:       []discordgo.AllowedMentionType{},
 			RepliedUser: true,
@@ -218,57 +222,34 @@ func (b *Discord) buildReply(content string, hostedURLs []string) *discordgo.Mes
 	return messageSend
 }
 
-// linkButtonsPerRow is how many buttons Discord allows in one action row.
-const linkButtonsPerRow = 5
-
-// replyComponents lays out the reply with 🔗 link buttons to the hosted files,
-// since media in a gallery is hard to open outside Discord (a text display
-// left [🔗](url) as raw text). One file gets its button beside the text (a
-// section accessory); a gallery gets rows of buttons under it, one per item in
-// gallery order.
-func replyComponents(content string, hostedURLs []string, gallery discordgo.MediaGallery) []discordgo.MessageComponent {
-	if content == "" {
-		content = "."
-	}
-	text := discordgo.TextDisplay{Content: content}
-
-	if len(hostedURLs) == 1 {
-		return []discordgo.MessageComponent{
-			discordgo.Section{
-				Components: []discordgo.MessageComponent{text},
-				Accessory:  emojiLinkButton{URL: hostedURLs[0]},
-			},
-			gallery,
+// withMediaLinks appends direct links to the hosted files to the reply's text,
+// since media in a gallery is hard to open outside Discord: "[mp4]" (the
+// file's extension) for one file, "[1] [2] [3]" for a gallery. The brackets
+// are part of the link text ([[mp4]](url)). Tested in a components v2 text
+// display: link text with any emoji in it stays raw markdown. A "."
+// placeholder (no text) is replaced by the links.
+func withMediaLinks(content string, hostedURLs []string) string {
+	var links string
+	switch len(hostedURLs) {
+	case 0:
+		return content
+	case 1:
+		ext := strings.TrimPrefix(path.Ext(hostedURLs[0]), ".")
+		if ext == "" {
+			ext = "link"
 		}
-	}
-
-	components := []discordgo.MessageComponent{text, gallery}
-	var row []discordgo.MessageComponent
-	for i, u := range hostedURLs {
-		row = append(row, emojiLinkButton{URL: u})
-		if len(row) == linkButtonsPerRow || i == len(hostedURLs)-1 {
-			components = append(components, discordgo.ActionsRow{Components: row})
-			row = nil
+		links = "[[" + ext + "]](" + hostedURLs[0] + ")"
+	default:
+		parts := make([]string, len(hostedURLs))
+		for i, u := range hostedURLs {
+			parts[i] = "[[" + strconv.Itoa(i+1) + "]](" + u + ")"
 		}
+		links = strings.Join(parts, " ")
 	}
-	return components
-}
-
-// emojiLinkButton is a link button showing only 🔗. discordgo.Button always
-// sends a "label" (empty here), so this leaves it out.
-type emojiLinkButton struct {
-	URL string
-}
-
-func (emojiLinkButton) Type() discordgo.ComponentType { return discordgo.ButtonComponent }
-
-func (b emojiLinkButton) MarshalJSON() ([]byte, error) {
-	return json.Marshal(struct {
-		Type  discordgo.ComponentType  `json:"type"`
-		Style discordgo.ButtonStyle    `json:"style"`
-		Emoji discordgo.ComponentEmoji `json:"emoji"`
-		URL   string                   `json:"url"`
-	}{discordgo.ButtonComponent, discordgo.LinkButton, discordgo.ComponentEmoji{Name: "🔗"}, b.URL})
+	if content == "" || content == "." {
+		return links
+	}
+	return content + " " + links
 }
 
 func (b *Discord) messageUpdate(s *discordgo.Session, m *discordgo.MessageUpdate) {
