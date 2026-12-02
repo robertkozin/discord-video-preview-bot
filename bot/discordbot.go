@@ -2,10 +2,10 @@ package bot
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -221,11 +221,11 @@ func (b *Discord) buildReply(content string, hostedURLs []string) *discordgo.Mes
 // linkButtonsPerRow is how many buttons Discord allows in one action row.
 const linkButtonsPerRow = 5
 
-// replyComponents lays out the reply with link buttons to the hosted files,
-// since media in a gallery is hard to open outside Discord. Text displays
-// don't render masked links ([text](url)) from bots, so these are buttons: one
-// file gets a "🔗 Open" button beside the text (a section accessory), a
-// gallery gets rows of buttons numbered 1..n under it.
+// replyComponents lays out the reply with 🔗 link buttons to the hosted files,
+// since media in a gallery is hard to open outside Discord (a text display
+// left [🔗](url) as raw text). One file gets its button beside the text (a
+// section accessory); a gallery gets rows of buttons under it, one per item in
+// gallery order.
 func replyComponents(content string, hostedURLs []string, gallery discordgo.MediaGallery) []discordgo.MessageComponent {
 	if content == "" {
 		content = "."
@@ -236,7 +236,7 @@ func replyComponents(content string, hostedURLs []string, gallery discordgo.Medi
 		return []discordgo.MessageComponent{
 			discordgo.Section{
 				Components: []discordgo.MessageComponent{text},
-				Accessory:  linkButton("Open", hostedURLs[0], true),
+				Accessory:  emojiLinkButton{URL: hostedURLs[0]},
 			},
 			gallery,
 		}
@@ -245,7 +245,7 @@ func replyComponents(content string, hostedURLs []string, gallery discordgo.Medi
 	components := []discordgo.MessageComponent{text, gallery}
 	var row []discordgo.MessageComponent
 	for i, u := range hostedURLs {
-		row = append(row, linkButton(strconv.Itoa(i+1), u, i == 0))
+		row = append(row, emojiLinkButton{URL: u})
 		if len(row) == linkButtonsPerRow || i == len(hostedURLs)-1 {
 			components = append(components, discordgo.ActionsRow{Components: row})
 			row = nil
@@ -254,12 +254,21 @@ func replyComponents(content string, hostedURLs []string, gallery discordgo.Medi
 	return components
 }
 
-func linkButton(label, url string, icon bool) discordgo.Button {
-	b := discordgo.Button{Label: label, Style: discordgo.LinkButton, URL: url}
-	if icon {
-		b.Emoji = &discordgo.ComponentEmoji{Name: "🔗"}
-	}
-	return b
+// emojiLinkButton is a link button showing only 🔗. discordgo.Button always
+// sends a "label" (empty here), so this leaves it out.
+type emojiLinkButton struct {
+	URL string
+}
+
+func (emojiLinkButton) Type() discordgo.ComponentType { return discordgo.ButtonComponent }
+
+func (b emojiLinkButton) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Type  discordgo.ComponentType  `json:"type"`
+		Style discordgo.ButtonStyle    `json:"style"`
+		Emoji discordgo.ComponentEmoji `json:"emoji"`
+		URL   string                   `json:"url"`
+	}{discordgo.ButtonComponent, discordgo.LinkButton, discordgo.ComponentEmoji{Name: "🔗"}, b.URL})
 }
 
 func (b *Discord) messageUpdate(s *discordgo.Session, m *discordgo.MessageUpdate) {

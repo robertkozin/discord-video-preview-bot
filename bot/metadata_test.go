@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -48,8 +49,12 @@ func TestReplyComponents(t *testing.T) {
 	if !ok {
 		t.Fatalf("one file: first component is %T, want Section", one[0])
 	}
-	if btn := sec.Accessory.(discordgo.Button); btn.URL != "https://p/a.mp4" || btn.Style != discordgo.LinkButton {
-		t.Errorf("one file: accessory = %+v", btn)
+	b, err := json.Marshal(sec.Accessory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"type":2,"style":5,"emoji":{"name":"🔗"},"url":"https://p/a.mp4"}`; string(b) != want {
+		t.Errorf("one file: accessory = %s, want %s", b, want)
 	}
 	if txt := sec.Components[0].(discordgo.TextDisplay); txt.Content != "**A** hi" {
 		t.Errorf("one file: text = %q", txt.Content)
@@ -70,7 +75,7 @@ func TestReplyComponents(t *testing.T) {
 	if len(row1.Components) != 5 || len(row2.Components) != 2 {
 		t.Errorf("rows have %d and %d buttons, want 5 and 2", len(row1.Components), len(row2.Components))
 	}
-	if last := row2.Components[1].(discordgo.Button); last.Label != "7" || last.URL != urls[6] {
+	if last := row2.Components[1].(emojiLinkButton); last.URL != urls[6] {
 		t.Errorf("last button = %+v", last)
 	}
 }
