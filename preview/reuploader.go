@@ -163,7 +163,7 @@ func (reup *Reuploader) Reupload(ctx context.Context, mediaURL string) (res Resu
 			go func(skip string) { metaCh <- reup.fetchMetadata(ctx, cleanURL, skip) }(extractor)
 		}
 
-		filenames, err = reup.transferMany(ctx, media.URLs, mediaID)
+		filenames, err = reup.transferMany(ctx, media.URLs, mediaID, alwaysVideo(cleanURL))
 		if err == nil {
 			break
 		}
@@ -292,14 +292,42 @@ func (reup *Reuploader) extract(ctx context.Context, mediaURL string, from int, 
 	return Media{}, "", 0, fmt.Errorf("extracting media: %s: %w", mediaURL, errors.Join(errs...))
 }
 
-func (reup *Reuploader) transferMany(ctx context.Context, remoteURLs []string, mediaID string) (_ []string, err error) {
+// errNotVideo means a post that is always a video (alwaysVideo) downloaded as
+// something else, e.g. the thumbnail an embed-based extractor hands out when
+// the video is held back from embeds. Reupload then tries the next extractor.
+var errNotVideo = errors.New("expected a video")
+
+// alwaysVideo reports whether every post at mediaURL is a video: Instagram
+// reels and IGTV.
+func alwaysVideo(mediaURL string) bool {
+	u, err := url.Parse(mediaURL)
+	if err != nil || strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.") != "instagram.com" {
+		return false
+	}
+	for i, seg := range pathSegments(u.Path) {
+		if i > 1 {
+			break
+		}
+		switch seg {
+		case "reel", "reels", "tv":
+			return true
+		case "p":
+			return false
+		}
+	}
+	return false
+}
+
+// transferMany reuploads each remote url; with videoOnly, a download that
+// isn't a video fails with errNotVideo instead of being uploaded.
+func (reup *Reuploader) transferMany(ctx context.Context, remoteURLs []string, mediaID string, videoOnly bool) (_ []string, err error) {
 	ctx, span := tracer.Start(ctx, "transfer_many")
 	defer tr.End(span, &err)
 	span.SetAttributes(attribute.Int("transfer.count", len(remoteURLs)))
 
 	if len(remoteURLs) == 1 {
 		name := mediaID
-		filename, err := reup.transfer(ctx, remoteURLs[0], name)
+		filename, err := reup.transfer(ctx, remoteURLs[0], name, videoOnly)
 		if err != nil {
 			return nil, fmt.Errorf("transfering from %s: %w", remoteURLs[0], err)
 		}
@@ -310,7 +338,7 @@ func (reup *Reuploader) transferMany(ctx context.Context, remoteURLs []string, m
 	var errs []error
 	for i, remoteURL := range remoteURLs {
 		name := fmt.Sprintf("%s-%d", mediaID, i+1)
-		filename, err := reup.transfer(ctx, remoteURL, name)
+		filename, err := reup.transfer(ctx, remoteURL, name, videoOnly)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -327,7 +355,7 @@ func (reup *Reuploader) transferMany(ctx context.Context, remoteURLs []string, m
 	return filenames, nil
 }
 
-func (reup *Reuploader) transfer(ctx context.Context, remoteURL string, name string) (_ string, err error) {
+func (reup *Reuploader) transfer(ctx context.Context, remoteURL string, name string, videoOnly bool) (_ string, err error) {
 	ctx, span := tracer.Start(ctx, "transfer_one", trace.WithAttributes(attribute.String("remote_url", redactRawURL(remoteURL))))
 	defer tr.End(span, &err)
 
@@ -336,6 +364,9 @@ func (reup *Reuploader) transfer(ctx context.Context, remoteURL string, name str
 		return "", err
 	}
 	span.SetAttributes(attribute.Int("media.bytes", len(body)), attribute.String("media.content_type", contentType))
+	if videoOnly && !strings.HasPrefix(contentType, "video/") {
+		return "", fmt.Errorf("%w, got %s (%d bytes)", errNotVideo, contentType, len(body))
+	}
 
 	ext := extensionByType[contentType]
 

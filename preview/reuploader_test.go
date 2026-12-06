@@ -177,3 +177,69 @@ func TestYtDlpError(t *testing.T) {
 		t.Errorf("no ERROR line: got %q", got)
 	}
 }
+
+// mp4Body is enough of an mp4 for content sniffing.
+const mp4Body = "\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"
+
+// jpegBody is enough of a jpeg for content sniffing.
+const jpegBody = "\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+
+// A reel is always a video: an extractor that hands out its thumbnail (an
+// embed with the video copyright_blocked) is skipped for the next one, while a
+// photo post keeps its image.
+func TestReelThumbnailFallsBackToNextExtractor(t *testing.T) {
+	if detectContentType([]byte(mp4Body)) != "video/mp4" || detectContentType([]byte(jpegBody)) != "image/jpeg" {
+		t.Fatal("test bodies don't sniff as mp4/jpeg")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/thumb.jpg" {
+			_, _ = w.Write([]byte(jpegBody))
+			return
+		}
+		_, _ = w.Write([]byte(mp4Body))
+	}))
+	defer srv.Close()
+
+	thumb := &staticExtractor{urls: []string{srv.URL + "/thumb.jpg"}}
+	video := &staticExtractor{urls: []string{srv.URL + "/video.mp4"}}
+	reup := &Reuploader{Extractors: []Extractor{thumb, video}, Destination: DiscardDestination{}, PublicURL: "https://example.test/"}
+
+	res, err := reup.Reupload(context.Background(), "https://www.instagram.com/reel/Df5LhdKuLP4/")
+	if err != nil {
+		t.Fatalf("reupload failed: %v", err)
+	}
+	if thumb.calls != 1 || video.calls != 1 || len(res.Links) != 1 || !strings.HasSuffix(res.Links[0], ".mp4") {
+		t.Errorf("reel: calls thumb=%d video=%d, links %v; want the second extractor's mp4", thumb.calls, video.calls, res.Links)
+	}
+
+	photo := &staticExtractor{urls: []string{srv.URL + "/thumb.jpg"}}
+	reup = &Reuploader{Extractors: []Extractor{photo}, Destination: DiscardDestination{}, PublicURL: "https://example.test/"}
+	res, err = reup.Reupload(context.Background(), "https://www.instagram.com/p/DfpiweAilxF/")
+	if err != nil || len(res.Links) != 1 || !strings.HasSuffix(res.Links[0], ".jpeg") {
+		t.Errorf("photo post: links %v, err %v; want its jpeg", res.Links, err)
+	}
+
+	// every extractor handing out a thumbnail fails rather than posting it
+	reup = &Reuploader{Extractors: []Extractor{&staticExtractor{urls: []string{srv.URL + "/thumb.jpg"}}}, Destination: DiscardDestination{}}
+	if _, err := reup.Reupload(context.Background(), "https://www.instagram.com/reel/AAAAAAAAAAA/"); !errors.Is(err, errNotVideo) {
+		t.Errorf("thumbnail only: want errNotVideo, got %v", err)
+	}
+}
+
+func TestAlwaysVideo(t *testing.T) {
+	cases := map[string]bool{
+		"https://www.instagram.com/reel/Df5LhdKuLP4/":         true,
+		"https://instagram.com/reels/Df5LhdKuLP4":             true,
+		"https://www.instagram.com/someone/reel/Df5LhdKuLP4/": true,
+		"https://www.instagram.com/tv/Df5LhdKuLP4/":           true,
+		"https://www.instagram.com/p/DfpiweAilxF/":            false,
+		"https://www.instagram.com/someone/p/DfpiweAilxF/":    false,
+		"https://www.tiktok.com/@user/video/123":              false,
+		"https://www.instagram.com/share/BAXONOXN54":          false,
+	}
+	for raw, want := range cases {
+		if got := alwaysVideo(raw); got != want {
+			t.Errorf("alwaysVideo(%s) = %v, want %v", raw, got, want)
+		}
+	}
+}

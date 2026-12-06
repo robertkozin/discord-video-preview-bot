@@ -27,6 +27,8 @@ func TestInstagramEmbed(t *testing.T) {
 		"DfpiweAilxF": embedPage(`{"gql_data":{"shortcode_media":{"__typename":"GraphSidecar","owner":{"username":"c"},"edge_sidecar_to_children":{"edges":[
 			{"node":{"display_url":"https://cdn/a.jpg"}},{"node":{"is_video":true,"video_url":"https://cdn/b.mp4","display_url":"https://cdn/b.jpg"}}]}}}}`),
 		"DfnPQv7hWbz": `<html>WatchOnInstagram</html>`,
+		"Df5LhdKuLP4": embedPage(`{"context":{"type":"GraphVideo","copyright_blocked":true},"gql_data":{"shortcode_media":{"__typename":"GraphVideo","is_video":true,
+			"product_type":"clips","display_url":"https://cdn/thumb.jpg","owner":{"username":"d"}}}}`),
 		"AAAAAAAAAAA": `<html>error</html>`,
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -57,7 +59,8 @@ func TestInstagramEmbed(t *testing.T) {
 		t.Errorf("carousel = %v, %v", media.URLs, err)
 	}
 
-	for _, code := range []string{"DfnPQv7hWbz", "AAAAAAAAAAA"} {
+	// a video held back from embeds is an error, not its thumbnail
+	for _, code := range []string{"DfnPQv7hWbz", "AAAAAAAAAAA", "Df5LhdKuLP4"} {
 		if _, err := ex.ExtractMedia(context.Background(), "https://www.instagram.com/p/"+code+"/"); err == nil {
 			t.Errorf("%s: want an error", code)
 		} else if strings.Contains(err.Error(), "no video") {

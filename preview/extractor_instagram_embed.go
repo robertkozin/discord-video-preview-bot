@@ -78,7 +78,11 @@ type instagramEmbedMedia struct {
 		Count int64 `json:"count"`
 	} `json:"edge_liked_by"`
 	TakenAt int64 `json:"taken_at_timestamp"`
-	Sidecar struct {
+	// CopyrightBlocked is the page's context.copyright_blocked (only set on
+	// the post itself): the video is held back from embeds, e.g. for its
+	// music, so video_url is missing and only the thumbnail is there.
+	CopyrightBlocked bool `json:"-"`
+	Sidecar          struct {
 		Edges []struct {
 			Node instagramEmbedMedia `json:"node"`
 		} `json:"edges"`
@@ -99,6 +103,9 @@ func parseInstagramEmbed(page []byte) (*instagramEmbedMedia, error) {
 		return nil, fmt.Errorf("instagram embed: reading contextJSON: %w", err)
 	}
 	var ctx struct {
+		Context struct {
+			CopyrightBlocked bool `json:"copyright_blocked"`
+		} `json:"context"`
 		GQL struct {
 			Media *instagramEmbedMedia `json:"shortcode_media"`
 		} `json:"gql_data"`
@@ -109,6 +116,7 @@ func parseInstagramEmbed(page []byte) (*instagramEmbedMedia, error) {
 	if ctx.GQL.Media == nil {
 		return nil, errors.New("instagram embed: no shortcode_media in the page")
 	}
+	ctx.GQL.Media.CopyrightBlocked = ctx.Context.CopyrightBlocked
 	return ctx.GQL.Media, nil
 }
 
@@ -135,7 +143,10 @@ func (ex *InstagramEmbedExtractor) fetch(ctx context.Context, mediaURL string) (
 	return parseInstagramEmbed(body)
 }
 
-func (m *instagramEmbedMedia) urls() []string {
+// urls lists the post's media. A video without a video_url (held back from
+// embeds, e.g. copyright_blocked) is an error rather than its thumbnail, so
+// the extractors after this one still try for the video.
+func (m *instagramEmbedMedia) urls() ([]string, error) {
 	items := []instagramEmbedMedia{*m}
 	if len(m.Sidecar.Edges) > 0 {
 		items = items[:0]
@@ -148,11 +159,17 @@ func (m *instagramEmbedMedia) urls() []string {
 		if len(urls) == instagramMaxItems {
 			break
 		}
+		if it.IsVideo && it.VideoURL == "" {
+			if m.CopyrightBlocked {
+				return nil, errors.New("instagram embed: video not available in embeds (copyright_blocked)")
+			}
+			return nil, errors.New("instagram embed: video post without a video_url")
+		}
 		if u := cmp.Or(it.VideoURL, it.DisplayURL); u != "" {
 			urls = append(urls, u)
 		}
 	}
-	return urls
+	return urls, nil
 }
 
 func (m *instagramEmbedMedia) metadata() *Metadata {
@@ -186,12 +203,16 @@ func (ex *InstagramEmbedExtractor) ExtractMedia(ctx context.Context, mediaURL st
 	if err != nil {
 		return Media{}, err
 	}
-	urls := post.urls()
+	span.SetAttributes(attribute.String("instagram.typename", post.Typename), attribute.Bool("instagram.copyright_blocked", post.CopyrightBlocked))
+	urls, err := post.urls()
+	if err != nil {
+		return Media{}, err
+	}
 	if len(urls) == 0 {
 		err = errors.New("instagram embed: no media in post")
 		return Media{}, err
 	}
-	span.SetAttributes(attribute.Int("extractor.urls", len(urls)), attribute.String("instagram.typename", post.Typename))
+	span.SetAttributes(attribute.Int("extractor.urls", len(urls)))
 	return Media{URLs: urls, Metadata: post.metadata()}, nil
 }
 
