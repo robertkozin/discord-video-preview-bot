@@ -219,6 +219,10 @@ func (ex *InstagramExtractor) fetch(ctx context.Context, mediaURL string) (*inst
 		return nil, fmt.Errorf("instagram session rejected (login required): %s: %s", resp.Status, msg)
 	case resp.StatusCode == http.StatusNotFound || strings.Contains(strings.ToLower(msg), "media not found") || strings.Contains(msg, "Invalid media_id"):
 		return nil, fmt.Errorf("instagram media info: %s: %w", msg, ErrNoVideo)
+	case resp.StatusCode == http.StatusOK && strings.Contains(strings.ToLower(msg), "something went wrong"):
+		// seen for every post at once (2026-12-07): the session, not the post
+		traceSpan(ctx).SetAttributes(attribute.String("instagram.session", "rejected"))
+		return nil, fmt.Errorf("instagram session rejected (something went wrong): %s", msg)
 	case resp.StatusCode == http.StatusOK:
 		// 200 without items: deleted, or not visible to this account
 		return nil, fmt.Errorf("instagram media info: no items: %s", msg)

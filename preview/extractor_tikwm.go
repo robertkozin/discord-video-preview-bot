@@ -104,6 +104,10 @@ func (ex *TikWMExtractor) fetch(ctx context.Context, mediaURL string) (*tikwmPos
 	span.SetAttributes(attribute.Int("tikwm.code", parsed.Code))
 
 	if parsed.Code != 0 || parsed.Data == nil {
+		if strings.Contains(strings.ToLower(parsed.Msg), "url parsing is failed") {
+			// what tikwm answers for posts it can't load (removed, locked), not a bad url
+			return nil, fmt.Errorf("tikwm: post not found (%d %s)", parsed.Code, parsed.Msg)
+		}
 		return nil, fmt.Errorf("tikwm: %d %s", parsed.Code, parsed.Msg)
 	}
 	return parsed.Data, nil

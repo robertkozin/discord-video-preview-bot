@@ -34,6 +34,10 @@ func ProbablyVideo(rawURL string) bool {
 	case host == "t.co" || host == "redd.it" || host == "v.redd.it" || host == "clips.twitch.tv" || host == "youtu.be":
 		return len(segs) > 0
 
+	case host == "pro.tiktok.com":
+		// TikTok Shop's seller site: its share links are product referrals
+		return false
+
 	case host == "tiktok.com" || strings.HasSuffix(host, ".tiktok.com"):
 		// /photo/<id> slideshows are turned into a video
 		if host != "tiktok.com" && host != "m.tiktok.com" && host != "pro.tiktok.com" {

@@ -115,6 +115,13 @@ func resolveShortLink(ctx context.Context, rawURL string) (string, error) {
 	}
 	span.SetAttributes(attribute.Bool("short_link.resolved", true), attribute.String("short_link.target", truncate(current.String(), 300)))
 
+	if instagramLoginPage(current) {
+		// Instagram sends a rate-limited exit to its login page instead of
+		// the post; never hand that url on (it isn't the post, and every such
+		// link would share one cache key)
+		err = fmt.Errorf("instagram share link redirected to login (rate limited?): %s", rawURL)
+		return "", err
+	}
 	if tikTokNonVideo(current) {
 		err = fmt.Errorf("tiktok short link points to a non-video page (%s): %w", current.Path, ErrNoVideo)
 		return "", err
@@ -123,6 +130,13 @@ func resolveShortLink(ctx context.Context, rawURL string) (string, error) {
 		return rawURL, nil // still a short link after a few hops
 	}
 	return current.String(), nil
+}
+
+// instagramLoginPage reports whether u is Instagram's login or challenge page.
+func instagramLoginPage(u *url.URL) bool {
+	host := strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
+	segs := pathSegments(u.Path)
+	return host == "instagram.com" && len(segs) > 0 && (segs[0] == "accounts" || segs[0] == "challenge")
 }
 
 // redirectTarget asks for u and returns where it redirects to. An empty

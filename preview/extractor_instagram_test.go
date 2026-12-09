@@ -41,6 +41,11 @@ func TestInstagramShortcode(t *testing.T) {
 func newFakeInstagram(t *testing.T) *InstagramExtractor {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.Header.Get("Cookie"), "sessionid=broken") {
+			// what a failing session got for every post from 2026-12-07
+			fmt.Fprint(w, `{"message":"We're sorry, but something went wrong. Please try again.","status":"fail"}`)
+			return
+		}
 		if !strings.Contains(r.Header.Get("Cookie"), "sessionid=ok") || r.Header.Get("X-IG-App-ID") == "" {
 			w.WriteHeader(http.StatusUnauthorized)
 			fmt.Fprint(w, `{"message":"login_required","require_login":true,"status":"fail"}`)
@@ -155,5 +160,15 @@ func TestInstagramLive(t *testing.T) {
 			sizes = append(sizes, fmt.Sprintf("%s %dKB", detectContentType(b), len(b)/1024))
 		}
 		t.Logf("OK %s (%s): %v %q by @%s likes=%d views=%d", u, time.Since(start).Round(time.Millisecond), sizes, truncate(media.Metadata.Description, 40), media.Metadata.AuthorHandle, media.Metadata.Likes, media.Metadata.Views)
+	}
+}
+
+// A 200 "something went wrong" for a post is the session failing, not the post.
+func TestInstagramSomethingWentWrongIsSession(t *testing.T) {
+	ex := newFakeInstagram(t)
+	ex.Cookie = "sessionid=broken"
+	_, err := ex.Extract(context.Background(), "https://www.instagram.com/reel/Dfp6E98Bjxr/")
+	if err == nil || errors.Is(err, ErrNoVideo) || errorKind(err) != kindLoginRequired {
+		t.Errorf("err = %v (kind %q)", err, errorKind(err))
 	}
 }

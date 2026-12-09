@@ -13,26 +13,33 @@ import (
 
 func TestErrorKind(t *testing.T) {
 	for msg, want := range map[string]string{
-		"instagram media info: 400 Bad Request: geoblock_required":         kindGeoblock,
-		"instagram session rejected (login required): 401: login_required": kindLoginRequired,
-		"youtube: LOGIN_REQUIRED: Sign in to confirm you're not a bot":     kindBotCheck,
-		"x embed: post has a card but no media":                            kindNoMedia,
-		"tiktok: status 10231 cross_border_violation":                      kindGeoblock,
-		"tiktok: status 10216 private":                                     kindPrivate,
-		"cobalt: 429 Too Many Requests":                                    kindRateLimited,
-		"youtube: UNPLAYABLE: This video is not available in your country": kindGeoblock,
-		"tiktok: age-restricted post needs a login":                        kindLoginRequired,
-		"tiktok page: 403 Forbidden: denied":                               kindHTTP,
-		"tiktok: no jpeg for image 3":                                      kindNoMedia,
-		"tiktok id 7710231999 ok":                                          kindOther,
-		"something odd":                                                    kindOther,
-		"reelsvideo: Please verify you are human to continue.":             kindBotCheck,
+		"instagram media info: 400 Bad Request: geoblock_required":                                                        kindGeoblock,
+		"instagram session rejected (login required): 401: login_required":                                                kindLoginRequired,
+		"youtube: LOGIN_REQUIRED: Sign in to confirm you're not a bot":                                                    kindBotCheck,
+		"x embed: post has a card but no media":                                                                           kindNoMedia,
+		"tiktok: status 10231 cross_border_violation":                                                                     kindGeoblock,
+		"tiktok: status 10216 private":                                                                                    kindPrivate,
+		"cobalt: 429 Too Many Requests":                                                                                   kindRateLimited,
+		"youtube: UNPLAYABLE: This video is not available in your country":                                                kindGeoblock,
+		"tiktok: age-restricted post needs a login":                                                                       kindLoginRequired,
+		"tiktok page: 403 Forbidden: denied":                                                                              kindHTTP,
+		"tiktok: no jpeg for image 3":                                                                                     kindNoMedia,
+		"tiktok id 7710231999 ok":                                                                                         kindOther,
+		"something odd":                                                                                                   kindOther,
+		"instagram embed: video not available in embeds (copyright_blocked)":                                              kindPrivate,
+		"running yt-dlp: exit status 1: ERROR: [Reddit] 1y: Account authentication is required. Use --cookies":            kindLoginRequired,
+		"tikwm: post not found (-1 Url parsing is failed! Please check url.)":                                             kindNoMedia,
+		"reuploading from tikwm: remote media is too large":                                                               kindTooLarge,
+		"reelsvideo: Please verify you are human to continue.":                                                            kindBotCheck,
 		"running yt-dlp: exit status 1: ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate": kindLoginRequired,
 		"running yt-dlp: exit status 1: ERROR: [TikTok] 1: Your IP address is blocked from accessing this post":           kindGeoblock,
 	} {
 		if got := errorKind(errors.New(msg)); got != want {
 			t.Errorf("errorKind(%q) = %q, want %q", msg, got, want)
 		}
+	}
+	if got := errorKind(fmt.Errorf("x: %w", errMediaTooLarge)); got != kindTooLarge {
+		t.Errorf("too large: got %q", got)
 	}
 	if got := errorKind(fmt.Errorf("x: %w", context.DeadlineExceeded)); got != kindTimeout {
 		t.Errorf("deadline: got %q", got)

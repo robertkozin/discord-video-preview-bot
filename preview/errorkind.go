@@ -16,16 +16,18 @@ const (
 	kindPrivate       = "private"        // private or restricted post
 	kindRateLimited   = "rate_limited"
 	kindTimeout       = "timeout"
-	kindNoMedia       = "no_media" // the post loaded but nothing usable was in it
+	kindTooLarge      = "too_large" // the media is over the size limit
+	kindNoMedia       = "no_media"  // the post loaded but nothing usable was in it
 	kindHTTP          = "http_error"
 	kindOther         = "other"
 )
 
 var (
 	geoblockRe = regexp.MustCompile(`geoblock|cross_border|\b10231\b|UNPLAYABLE|not available in your|(?i)IP address is blocked`)
-	loginRe    = regexp.MustCompile(`login_required|login required|LOGIN_REQUIRED|session rejected|checkpoint|without login|needs a login|redirected to login|require_login|(?i)sign in to confirm your age`)
+	loginRe    = regexp.MustCompile(`login_required|login required|LOGIN_REQUIRED|session rejected|checkpoint|without login|needs a login|redirected to login|require_login|authentication is required|(?i)sign in to confirm your age`)
 	botRe      = regexp.MustCompile(`(?i)not a bot|bot check|challenge|captcha|verify you are human`)
-	privateRe  = regexp.MustCompile(`(?i)\bprivate\b|\b10216\b|\b10222\b|status_self_see`)
+	privateRe  = regexp.MustCompile(`(?i)\bprivate\b|\b10216\b|\b10222\b|status_self_see|copyright_blocked|not available in embeds`)
+	tooLargeRe = regexp.MustCompile(`(?i)too large`)
 	rateRe     = regexp.MustCompile(`\b429\b|(?i)too many requests|rate limit`)
 	timeoutRe  = regexp.MustCompile(`(?i)timed out|timeout|deadline exceeded|stalled`)
 	noMediaRe  = regexp.MustCompile(`(?i)no media|no video|no h264|card but no media|no post data|no jpeg|no playable|has no hosted video|not found|no usable`)
@@ -43,6 +45,9 @@ func errorKind(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errDownloadStalled) {
 		return kindTimeout
 	}
+	if errors.Is(err, errMediaTooLarge) {
+		return kindTooLarge
+	}
 	msg := err.Error()
 	switch {
 	case geoblockRe.MatchString(msg):
@@ -55,6 +60,8 @@ func errorKind(err error) string {
 		return kindPrivate
 	case rateRe.MatchString(msg):
 		return kindRateLimited
+	case tooLargeRe.MatchString(msg):
+		return kindTooLarge
 	case timeoutRe.MatchString(msg):
 		return kindTimeout
 	case noMediaRe.MatchString(msg):

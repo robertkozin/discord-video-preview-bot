@@ -57,3 +57,17 @@ func TestTikTokShortLinkClassification(t *testing.T) {
 		}
 	}
 }
+
+func TestInstagramLoginPage(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"https://www.instagram.com/accounts/login/?next=%2Fshare%2F_nw8cpAuH&is_from_rle": true,
+		"https://www.instagram.com/challenge/?next=/":                                     true,
+		"https://www.instagram.com/reel/DgMnQ4DBw3m/":                                     false,
+		"https://www.tiktok.com/accounts/login":                                           false,
+	} {
+		u, _ := url.Parse(raw)
+		if got := instagramLoginPage(u); got != want {
+			t.Errorf("instagramLoginPage(%s) = %v, want %v", raw, got, want)
+		}
+	}
+}

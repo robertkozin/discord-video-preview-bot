@@ -322,7 +322,9 @@ func alwaysVideo(mediaURL string) bool {
 // isn't a video fails with errNotVideo instead of being uploaded.
 func (reup *Reuploader) transferMany(ctx context.Context, remoteURLs []string, mediaID string, videoOnly bool) (_ []string, err error) {
 	ctx, span := tracer.Start(ctx, "transfer_many")
-	defer tr.End(span, &err)
+	// like extractor spans: Reupload may still succeed with the next extractor,
+	// and reports the failure itself when it doesn't
+	defer endQuietly(span, &err, "transfer.failed")
 	span.SetAttributes(attribute.Int("transfer.count", len(remoteURLs)))
 
 	if len(remoteURLs) == 1 {
@@ -357,7 +359,7 @@ func (reup *Reuploader) transferMany(ctx context.Context, remoteURLs []string, m
 
 func (reup *Reuploader) transfer(ctx context.Context, remoteURL string, name string, videoOnly bool) (_ string, err error) {
 	ctx, span := tracer.Start(ctx, "transfer_one", trace.WithAttributes(attribute.String("remote_url", redactRawURL(remoteURL))))
-	defer tr.End(span, &err)
+	defer endQuietly(span, &err, "transfer.failed")
 
 	body, contentType, err := fetchMedia(ctx, remoteURL)
 	if err != nil {
@@ -431,7 +433,7 @@ func fetchMedia(ctx context.Context, remoteURL string) ([]byte, string, error) {
 
 func download(ctx context.Context, remoteURL string) (_ []byte, err error) {
 	ctx, span := tracer.Start(ctx, "download")
-	defer tr.End(span, &err)
+	defer endQuietly(span, &err, "download.failed")
 
 	parsedURL, err := url.Parse(remoteURL)
 	if err != nil {

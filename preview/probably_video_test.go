@@ -18,6 +18,7 @@ func TestProbablyVideo(t *testing.T) {
 		{"https://www.tiktok.com/@user/video/123", true},
 		{"https://www.tiktok.com/@user/photo/123", true}, // a slideshow becomes a video
 		{"https://www.tiktok.com/@user", false},
+		{"https://pro.tiktok.com/t/ZP9fa6RGH7C4K-F40qZ/", false}, // TikTok Shop referral
 		{"https://www.tiktok.com/tag/cats", false},
 		{"https://www.tiktok.com/d/1/ZP9fRX5EnCuJM-sKkqX/", true},
 		{"https://www.tiktok.com/t/ZTPR5DJn1/", true},
