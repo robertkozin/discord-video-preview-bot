@@ -30,7 +30,7 @@ func (b *Discord) registerCommands(appID string) {
 }
 
 func (b *Discord) interactionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {
-	if i.Type != discordgo.InteractionApplicationCommand {
+	if i.Interaction == nil || i.Type != discordgo.InteractionApplicationCommand {
 		return
 	}
 	data := i.ApplicationCommandData()
@@ -70,6 +70,7 @@ func (b *Discord) interactionCreate(s *discordgo.Session, i *discordgo.Interacti
 }
 
 func (b *Discord) respondWithPreview(ctx context.Context, s *discordgo.Session, i *discordgo.Interaction, msg *discordgo.Message, url string) {
+	defer recoverHandler("command")
 	var err error
 	ctx, span := tracer.Start(ctx, "discord_command", trace.WithAttributes(
 		attribute.String("guild_id", i.GuildID),

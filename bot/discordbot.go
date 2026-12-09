@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -25,9 +27,11 @@ var (
 )
 
 type Discord struct {
-	id                 string
-	session            *discordgo.Session
-	inFlightMessages   map[string]chan *discordgo.Message
+	id      string
+	session *discordgo.Session
+	// the newest message id per channel, written by the (synchronous) event
+	// handler and read by the reply goroutines
+	lastMu             sync.Mutex
 	lastChannelMessage map[string]string
 
 	Token      string
@@ -44,9 +48,9 @@ func (b *Discord) Start() error {
 	dg.StateEnabled = false
 
 	dg.AddHandler(b.readyHandler)
-	dg.AddHandler(b.messageCreateHandler)
-	dg.AddHandler(b.messageUpdate)
-	dg.AddHandler(b.interactionCreate)
+	// messages and interactions are decoded by rawEvent (events.go), which
+	// survives component types discordgo doesn't know
+	dg.AddHandler(b.rawEvent)
 
 	err := dg.Open()
 	if err != nil {
@@ -63,15 +67,38 @@ func (b *Discord) Close() error {
 func (b *Discord) readyHandler(s *discordgo.Session, m *discordgo.Ready) {
 	b.id = m.User.ID
 	go b.registerCommands(m.Application.ID)
-	if b.lastChannelMessage == nil {
-		b.lastChannelMessage = make(map[string]string)
+}
+
+// recoverHandler keeps a panic in an event handler from taking the bot down:
+// discordgo runs handlers without a recover of its own.
+func recoverHandler(event string) {
+	if r := recover(); r != nil {
+		fmt.Printf("discord: recovered panic in %s handler: %v\n%s", event, r, debug.Stack())
 	}
 }
 
-func (b *Discord) messageCreateHandler(s *discordgo.Session, m *discordgo.MessageCreate) {
-	b.lastChannelMessage[m.ChannelID] = m.ID
+func (b *Discord) setLastMessage(channelID, msgID string) {
+	b.lastMu.Lock()
+	defer b.lastMu.Unlock()
+	if b.lastChannelMessage == nil {
+		b.lastChannelMessage = make(map[string]string)
+	}
+	b.lastChannelMessage[channelID] = msgID
+}
 
-	if m.Author.ID == b.id {
+func (b *Discord) lastMessage(channelID string) string {
+	b.lastMu.Lock()
+	defer b.lastMu.Unlock()
+	return b.lastChannelMessage[channelID]
+}
+
+func (b *Discord) messageCreateHandler(s *discordgo.Session, m *discordgo.MessageCreate) {
+	if m.Message == nil || m.ID == "" {
+		return
+	}
+	b.setLastMessage(m.ChannelID, m.ID)
+
+	if m.Author == nil || m.Author.ID == b.id {
 		return
 	}
 
@@ -89,6 +116,7 @@ func (b *Discord) messageCreateHandler(s *discordgo.Session, m *discordgo.Messag
 }
 
 func (b *Discord) replyToMessage(ctx context.Context, s *discordgo.Session, m *discordgo.MessageCreate, url string) {
+	defer recoverHandler("reply")
 	ctx, span := tracer.Start(ctx, "discord_reply", trace.WithAttributes(
 		attribute.String("guild_id", m.GuildID),
 		attribute.String("channel_id", m.ChannelID),
@@ -134,7 +162,7 @@ func (b *Discord) replyToMessage(ctx context.Context, s *discordgo.Session, m *d
 	go b.HideEmbeds(m.ChannelID, m.ID)
 
 	// if there has been a message since then, reply
-	if lastMsg := b.lastChannelMessage[m.ChannelID]; lastMsg != m.ID {
+	if b.lastMessage(m.ChannelID) != m.ID {
 		reply.Reference = m.Reference()
 	}
 
@@ -250,12 +278,6 @@ func withMediaLinks(content string, hostedURLs []string) string {
 		return links
 	}
 	return content + " " + links
-}
-
-func (b *Discord) messageUpdate(s *discordgo.Session, m *discordgo.MessageUpdate) {
-	if updateCh, ok := b.inFlightMessages[m.ID]; ok {
-		updateCh <- m.Message
-	}
 }
 
 func (b *Discord) HideEmbeds(channelID, msgID string) {
