@@ -134,6 +134,7 @@ func (reup *Reuploader) Reupload(ctx context.Context, mediaURL string) (res Resu
 		filenames    []string
 		metaCh       chan *Metadata
 		transferErrs []error
+		mute         *mutePick
 	)
 	for next := 0; ; {
 		media, extractor, next, err = reup.extract(ctx, cleanURL, next, &tried)
@@ -141,6 +142,17 @@ func (reup *Reuploader) Reupload(ctx context.Context, mediaURL string) (res Resu
 			attribute.String("preview.tried", strings.Join(tried, ",")),
 			attribute.Int("preview.attempts", len(tried)),
 		)
+		if err != nil && mute != nil && ctx.Err() == nil {
+			// nothing better than the mute video
+			media, extractor, filenames, metaCh = mute.media, mute.extractor, mute.filenames, mute.metaCh
+			err = nil
+			setAttrs(
+				attribute.Bool("preview.chain_failed", false),
+				attribute.String("preview.extractor", extractor),
+				attribute.Bool("preview.audio", false),
+			)
+			break
+		}
 		if err != nil {
 			setAttrs(attribute.Bool("preview.chain_failed", !errors.Is(err, ErrNoVideo)))
 			if len(transferErrs) > 0 {
@@ -164,10 +176,26 @@ func (reup *Reuploader) Reupload(ctx context.Context, mediaURL string) (res Resu
 		}
 
 		filenames, err = reup.transferMany(ctx, media.URLs, mediaID, alwaysVideo(cleanURL))
+		if errors.Is(err, errNoAudio) {
+			if mute == nil {
+				span.AddEvent("no_audio", trace.WithAttributes(attribute.String("extractor", extractor)))
+				mute = &mutePick{media: media, extractor: extractor, filenames: filenames, metaCh: metaCh}
+				continue
+			}
+			// two extractors agree the video has no sound
+			setAttrs(attribute.Bool("preview.audio", false))
+			err = nil
+		}
 		if err == nil {
 			break
 		}
 		err = fmt.Errorf("reuploading from %s: %w", extractor, err)
+		if mute != nil && ctx.Err() == nil && errors.Is(err, errUnsupportedMedia) {
+			media, extractor, filenames, metaCh = mute.media, mute.extractor, mute.filenames, mute.metaCh
+			err = nil
+			setAttrs(attribute.String("preview.extractor", extractor), attribute.Bool("preview.audio", false))
+			break
+		}
 		if ctx.Err() != nil || errors.Is(err, errUnsupportedMedia) {
 			setAttrs(attribute.Bool("preview.chain_failed", true))
 			if len(transferErrs) > 0 {
@@ -297,6 +325,21 @@ func (reup *Reuploader) extract(ctx context.Context, mediaURL string, from int, 
 // the video is held back from embeds. Reupload then tries the next extractor.
 var errNotVideo = errors.New("expected a video")
 
+// errNoAudio means a post that is always a video (alwaysVideo) downloaded as a
+// video without sound: e.g. cobalt's file for an Instagram reel with licensed
+// music, where yt-dlp gets the audio from the DASH manifest. The file is
+// uploaded anyway; Reupload tries the next extractor and keeps the mute one if
+// that fails or is mute too.
+var errNoAudio = errors.New("video has no audio")
+
+// mutePick is a mute video Reupload keeps while trying the next extractor.
+type mutePick struct {
+	media     Media
+	extractor string
+	filenames []string
+	metaCh    chan *Metadata
+}
+
 // alwaysVideo reports whether every post at mediaURL is a video: Instagram
 // reels and IGTV.
 func alwaysVideo(mediaURL string) bool {
@@ -330,6 +373,9 @@ func (reup *Reuploader) transferMany(ctx context.Context, remoteURLs []string, m
 	if len(remoteURLs) == 1 {
 		name := mediaID
 		filename, err := reup.transfer(ctx, remoteURLs[0], name, videoOnly)
+		if errors.Is(err, errNoAudio) {
+			return []string{filename}, err
+		}
 		if err != nil {
 			return nil, fmt.Errorf("transfering from %s: %w", remoteURLs[0], err)
 		}
@@ -341,7 +387,7 @@ func (reup *Reuploader) transferMany(ctx context.Context, remoteURLs []string, m
 	for i, remoteURL := range remoteURLs {
 		name := fmt.Sprintf("%s-%d", mediaID, i+1)
 		filename, err := reup.transfer(ctx, remoteURL, name, videoOnly)
-		if err != nil {
+		if err != nil && !errors.Is(err, errNoAudio) { // only a single video waits for one with audio
 			errs = append(errs, err)
 			continue
 		}
@@ -369,6 +415,13 @@ func (reup *Reuploader) transfer(ctx context.Context, remoteURL string, name str
 	if videoOnly && !strings.HasPrefix(contentType, "video/") {
 		return "", fmt.Errorf("%w, got %s (%d bytes)", errNotVideo, contentType, len(body))
 	}
+	mute := false
+	if videoOnly && contentType == "video/mp4" {
+		if hasAudio, ok := mp4HasAudio(body); ok {
+			span.SetAttributes(attribute.Bool("media.audio", hasAudio))
+			mute = !hasAudio
+		}
+	}
 
 	ext := extensionByType[contentType]
 
@@ -377,6 +430,10 @@ func (reup *Reuploader) transfer(ctx context.Context, remoteURL string, name str
 	err = reup.Destination.Upload(ctx, filename, body)
 	if err != nil {
 		return "", fmt.Errorf("uploading: %w", err)
+	}
+	if mute {
+		// uploaded anyway, as the fallback if no other extractor does better
+		return filename, errNoAudio
 	}
 
 	return filename, nil
